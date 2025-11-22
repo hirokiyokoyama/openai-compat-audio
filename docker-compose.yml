@@ -1,0 +1,80 @@
+version: "3.9"
+
+x-gpu-voicevox: &voicevox-gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: ${VOICEVOX_GPU_COUNT:-1}
+            capabilities: [gpu]
+
+services:
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      VOICEVOX_BASE_URL: ${VOICEVOX_BASE_URL:-http://voicevox:50021}
+      WHISPER_BASE_URL: ${WHISPER_BASE_URL:-http://whisper:9000}
+      WHISPER_DEFAULT_MODEL: ${WHISPER_DEFAULT_MODEL:-medium}
+      TMP_AUDIO_DIR: ${TMP_AUDIO_DIR:-/tmp/openai-compat}
+    volumes:
+      - temp-audio:/tmp/audio
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    depends_on:
+      voicevox:
+        condition: service_started
+      whisper:
+        condition: service_started
+    networks:
+      - internal
+
+  voicevox:
+    <<: *voicevox-gpu
+    image: voicevox/voicevox_engine:nvidia-latest
+    shm_size: "1g"
+    environment:
+      VV_CPU_FALLBACK: "0"
+    #ports:
+    #  - "50021:50021"
+    networks:
+      - internal
+
+  whisper:
+    build:
+      context: ./services/whisper
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      WHISPER_CONFIG_PATH: ${WHISPER_CONFIG_PATH:-/app/config/whisper.models.yml}
+      WHISPER_DEFAULT_MODEL: ${WHISPER_DEFAULT_MODEL:-medium}
+      WHISPER_DEVICE_OVERRIDE: ${WHISPER_DEVICE_OVERRIDE:-}
+      TMP_AUDIO_DIR: ${TMP_AUDIO_DIR:-/tmp/openai-compat}
+    volumes:
+      - ./config/whisper.models.yml:/app/config/whisper.models.yml:ro
+      - whisper-cache:/root/.cache/whisper
+      - temp-audio:/tmp/audio
+    #ports:
+    #  - "9000:9000"
+    networks:
+      - internal
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: ${WHISPER_GPU_COUNT:-0}
+              capabilities: [gpu]
+
+volumes:
+  whisper-cache:
+  temp-audio:
+
+networks:
+  internal:
+    driver: bridge

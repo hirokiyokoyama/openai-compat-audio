@@ -1,0 +1,20 @@
+# Whisper モデル定義テンプレート
+# gateway から指定される model パラメータと一致させてください。
+# device は "cuda" / "cpu" を指定。GPU が無い場合はすべて cpu にしてください。
+
+models:
+  - name: tiny
+    path: tiny
+    device: cpu
+    default: false
+  - name: medium
+    path: medium
+    device: cuda
+    default: true
+  - name: large-v3
+    path: large-v3
+    device: cuda
+    default: false
+
+# CPU fallback 時に優先するモデル (任意)
+cpu_fallback: tiny

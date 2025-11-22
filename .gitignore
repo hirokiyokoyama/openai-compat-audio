@@ -1,0 +1,44 @@
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# IDE / editor configs
+.vscode/
+.idea/
+*.swp
+
+# Local environment overrides
+.env
+.env.*
+!.env.example
+
+# Bytecode / tooling artifacts
+*.log
+*.coverage
+.coverage*
+dist/
+build/
+
+# Docker
+*.pid
+**/tmp/
+
+# Audio artifacts
+*.wav
+*.mp3
+*.ogg
+*.m4a
+recordings/
+
+# Cache folders
+/tmp/
+cache/
+
+# macOS
+.DS_Store

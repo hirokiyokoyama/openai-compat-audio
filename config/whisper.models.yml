@@ -1,0 +1,14 @@
+models:
+  - name: tiny
+    path: tiny
+    device: cpu
+    default: false
+  - name: medium
+    path: medium
+    device: cuda
+    default: true
+  - name: large-v3
+    path: large-v3
+    device: cuda
+    default: false
+cpu_fallback: tiny
