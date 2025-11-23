@@ -53,6 +53,7 @@
 | `VOICEVOX_BASE_URL` | Voicevox エンジンのベース URL。デフォルトは `http://voicevox:50021`。|
 | `VOICEVOX_DEFAULT_SPEAKER` | `voice` が指定されない場合に使用する speaker ID。|
 | `VOICEVOX_VOICE_MAPPING` | `voice` 名称を speaker ID にマッピングするカンマ区切り文字列 (`alloy:1,amber:3` など)。|
+| `VOICEVOX_MODEL_ID` | `/v1/models` に公開する Voicevox TTS モデル ID。デフォルトは `gpt-4o-mini-tts`。|
 | `WHISPER_BASE_URL` | Whisper サービス URL。|
 | `WHISPER_DEFAULT_MODEL` | `/v1/audio/transcriptions` でモデル未指定時に利用するモデル名。|
 | `TMP_AUDIO_DIR` | 一時ファイル保存先。gateway と whisper の両方で共有されます。|
@@ -84,6 +85,51 @@ curl -L http://localhost:8080/v1/audio/transcriptions \\
 	-F "model=medium" \\
 	-F "response_format=json"
 ```
+
+### Models API
+
+OpenAI 互換のモデル一覧も提供しています。Voicevox は 1 つの TTS モデルとして露出し、Whisper は `/health` が報告するモデルをそのまま列挙します。
+
+```bash
+curl -L http://localhost:8080/v1/models \
+	-H "Authorization: Bearer $OPENAI_COMPAT_API_KEY"
+```
+
+レスポンス例:
+
+```json
+{
+	"object": "list",
+	"data": [
+		{
+			"id": "gpt-4o-mini-tts",
+			"object": "model",
+			"type": "tts",
+			"status": "ready",
+			"metadata": {
+				"default_speaker": 1,
+				"voices": [
+					{"alias": "alloy", "speaker_id": 1},
+					{"alias": null, "speaker_id": 1}
+				]
+			}
+		},
+		{
+			"id": "medium",
+			"object": "model",
+			"type": "stt",
+			"status": "ready",
+			"metadata": {
+				"default": true,
+				"device_override": "auto",
+				"cuda": true
+			}
+		}
+	]
+}
+```
+
+個別参照は `/v1/models/{id}` に GET してください。Whisper の `/health` が応答できない場合は `status: "unavailable"` が返ってくるため、運用監視にも再利用できます。
 
 ## 次のステップ
 

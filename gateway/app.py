@@ -4,8 +4,9 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+import time
 from pathlib import Path
-from typing import Annotated, Dict, Optional
+from typing import Annotated, Dict, List, Optional
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
@@ -18,9 +19,11 @@ VOICEVOX_DEFAULT_SPEAKER = int(os.getenv("VOICEVOX_DEFAULT_SPEAKER", "1"))
 VOICEVOX_VOICE_MAPPING_RAW = os.getenv("VOICEVOX_VOICE_MAPPING", "")
 WHISPER_BASE_URL = os.getenv("WHISPER_BASE_URL", "http://whisper:9000")
 WHISPER_DEFAULT_MODEL = os.getenv("WHISPER_DEFAULT_MODEL", "medium")
+VOICEVOX_MODEL_ID = os.getenv("VOICEVOX_MODEL_ID", "gpt-4o-mini-tts")
 TMP_AUDIO_DIR = Path(os.getenv("TMP_AUDIO_DIR", "/tmp/audio"))
 TMP_AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 API_KEY = os.getenv("OPENAI_COMPAT_API_KEY")
+MODEL_CREATED_AT = int(time.time())
 
 HTTP_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 
@@ -39,6 +42,114 @@ MEDIA_TYPES = {
     "mp3": "audio/mpeg",
     "ogg": "audio/ogg",
 }
+
+MODEL_OBJECT = "model"
+
+
+def voice_alias_entries() -> List[dict]:
+    aliases = []
+    seen = set()
+    for alias, speaker_id in sorted(VOICE_NAME_MAP.items()):
+        key = (alias, speaker_id)
+        if key in seen:
+            continue
+        aliases.append({"alias": alias, "speaker_id": speaker_id})
+        seen.add(key)
+    default_present = any(entry["speaker_id"] == VOICEVOX_DEFAULT_SPEAKER for entry in aliases)
+    if not default_present:
+        aliases.append({"alias": None, "speaker_id": VOICEVOX_DEFAULT_SPEAKER})
+    return aliases
+
+
+def build_voicevox_model_descriptor() -> dict:
+    return {
+        "id": VOICEVOX_MODEL_ID,
+        "object": MODEL_OBJECT,
+        "created": MODEL_CREATED_AT,
+        "owned_by": "voicevox",
+        "type": "tts",
+        "status": "ready",
+        "metadata": {
+            "base_url": VOICEVOX_BASE_URL.rstrip("/"),
+            "default_speaker": VOICEVOX_DEFAULT_SPEAKER,
+            "voices": voice_alias_entries(),
+        },
+    }
+
+
+async def fetch_whisper_model_descriptors() -> List[dict]:
+    client: httpx.AsyncClient = app.state.http
+    try:
+        resp = await client.get(f"{WHISPER_BASE_URL.rstrip('/')}/health", timeout=HTTP_TIMEOUT)
+        resp.raise_for_status()
+        payload = resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        reason = str(exc)
+        return [
+            {
+                "id": WHISPER_DEFAULT_MODEL,
+                "object": MODEL_OBJECT,
+                "created": MODEL_CREATED_AT,
+                "owned_by": "whisper",
+                "type": "stt",
+                "status": "unavailable",
+                "metadata": {
+                    "base_url": WHISPER_BASE_URL.rstrip("/"),
+                    "reason": reason,
+                },
+            }
+        ]
+
+    available = payload.get("available_models") or []
+    default_model = payload.get("default_model", WHISPER_DEFAULT_MODEL)
+    device_override = payload.get("device_override", "auto")
+    cuda_enabled = payload.get("cuda")
+    descriptors: List[dict] = []
+
+    for name in available:
+        descriptors.append(
+            {
+                "id": name,
+                "object": MODEL_OBJECT,
+                "created": MODEL_CREATED_AT,
+                "owned_by": "whisper",
+                "type": "stt",
+                "status": "ready",
+                "metadata": {
+                    "base_url": WHISPER_BASE_URL.rstrip("/"),
+                    "default": name == default_model,
+                    "device_override": device_override,
+                    "cuda": cuda_enabled,
+                },
+            }
+        )
+
+    if not descriptors:
+        descriptors.append(
+            {
+                "id": default_model,
+                "object": MODEL_OBJECT,
+                "created": MODEL_CREATED_AT,
+                "owned_by": "whisper",
+                "type": "stt",
+                "status": "unavailable",
+                "metadata": {
+                    "base_url": WHISPER_BASE_URL.rstrip("/"),
+                    "reason": "No models advertised by Whisper /health",
+                },
+            }
+        )
+
+    return descriptors
+
+
+async def collect_models() -> Dict[str, dict]:
+    models: Dict[str, dict] = {}
+    voice_model = build_voicevox_model_descriptor()
+    models[voice_model["id"]] = voice_model
+    for descriptor in await fetch_whisper_model_descriptors():
+        models[descriptor["id"]] = descriptor
+    return models
 
 
 def normalize_bool(value: Optional[object]) -> bool:
@@ -250,6 +361,29 @@ async def health() -> dict:
         "whisper": whisper_ok,
         "default_whisper_model": WHISPER_DEFAULT_MODEL,
     }
+
+
+@app.get("/v1/models")
+async def list_models(
+    _: Annotated[None, Depends(ensure_api_key)],
+):
+    models = await collect_models()
+    return {
+        "object": "list",
+        "data": list(models.values()),
+    }
+
+
+@app.get("/v1/models/{model_id}")
+async def retrieve_model(
+    model_id: str,
+    _: Annotated[None, Depends(ensure_api_key)],
+):
+    models = await collect_models()
+    model = models.get(model_id)
+    if not model:
+        raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
+    return model
 
 
 @app.post("/v1/audio/speech")

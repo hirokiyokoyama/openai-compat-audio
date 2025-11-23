@@ -10,6 +10,7 @@ import pytest
 COMPOSE_CMD = os.environ.get("COMPOSE_CMD", "docker compose")
 GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://localhost:8080")
 API_KEY = os.environ.get("OPENAI_COMPAT_API_KEY")
+VOICE_MODEL_ID = os.environ.get("VOICEVOX_MODEL_ID", "gpt-4o-mini-tts")
 
 START_TIMEOUT = int(os.environ.get("E2E_START_TIMEOUT", "300"))
 POLL_INTERVAL = 2.0
@@ -80,6 +81,28 @@ def headers():
     if API_KEY:
         hdr["Authorization"] = f"Bearer {API_KEY}"
     return hdr
+
+
+def test_models_list_and_detail():
+    base = GATEWAY_URL.rstrip("/")
+    client = httpx.Client(timeout=30.0)
+
+    list_resp = client.get(f"{base}/v1/models", headers=headers())
+    assert list_resp.status_code == 200, f"Models list failed: {list_resp.status_code} {list_resp.text}"
+    payload = list_resp.json()
+    assert payload.get("object") == "list", f"Unexpected object type: {payload}"
+    models = payload.get("data") or []
+    ids = {item.get("id") for item in models}
+    assert VOICE_MODEL_ID in ids, f"Voicevox model '{VOICE_MODEL_ID}' missing from list"
+    assert "medium" in ids, "Expected Whisper model 'medium' in list"
+
+    detail_resp = client.get(f"{base}/v1/models/{VOICE_MODEL_ID}", headers=headers())
+    assert detail_resp.status_code == 200, f"Model detail failed: {detail_resp.status_code} {detail_resp.text}"
+    detail = detail_resp.json()
+    assert detail.get("id") == VOICE_MODEL_ID, f"Unexpected model detail payload: {detail}"
+
+    missing_resp = client.get(f"{base}/v1/models/does-not-exist", headers=headers())
+    assert missing_resp.status_code == 404, "Missing model should return 404"
 
 
 def test_text_to_speech_basic():
